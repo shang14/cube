@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>立方体切面交互演示 (Three.js)</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div class="hud">
+      <h1>立方体切面交互演示</h1>
+      <p>左键拖拽旋转，滚轮缩放，右键拖拽平移。点击立方体边可设置当前活动点所在边。</p>
+      <p>点定义格式：P = (边, t)。t 表示从边起点到终点的比例，范围 0~1。</p>
+    </div>
+
+    <aside class="panel" id="panel">
+      <h2>三点定义切面</h2>
+      <div class="rows">
+        <div class="row" data-point="0">
+          <label class="row-title"><input type="radio" name="active-point" value="0" checked />P1</label>
+          <select id="p1-edge"></select>
+          <div class="tbox">
+            <input id="p1-t" type="range" min="0" max="1" step="0.01" value="0" />
+            <input id="p1-tn" type="number" min="0" max="1" step="0.01" value="0" />
+          </div>
+        </div>
+
+        <div class="row" data-point="1">
+          <label class="row-title"><input type="radio" name="active-point" value="1" />P2</label>
+          <select id="p2-edge"></select>
+          <div class="tbox">
+            <input id="p2-t" type="range" min="0" max="1" step="0.01" value="0.5" />
+            <input id="p2-tn" type="number" min="0" max="1" step="0.01" value="0.5" />
+          </div>
+        </div>
+
+        <div class="row" data-point="2">
+          <label class="row-title"><input type="radio" name="active-point" value="2" />P3</label>
+          <select id="p3-edge"></select>
+          <div class="tbox">
+            <input id="p3-t" type="range" min="0" max="1" step="0.01" value="0.5" />
+            <input id="p3-tn" type="number" min="0" max="1" step="0.01" value="0.5" />
+          </div>
+        </div>
+      </div>
+
+      <div class="snaps">
+        <span>快速吸附：</span>
+        <button data-snap="0">0</button>
+        <button data-snap="0.25">1/4</button>
+        <button data-snap="0.3333">1/3</button>
+        <button data-snap="0.5">1/2</button>
+        <button data-snap="0.6667">2/3</button>
+        <button data-snap="0.75">3/4</button>
+        <button data-snap="1">1</button>
+      </div>
+
+      <div class="actions">
+        <button id="preset">示例：A + BF中点 + DH中点</button>
+      </div>
+      <div class="actions">
+        <button id="lock-points">选好（锁定点位）</button>
+      </div>
+
+      <div class="actions">
+        <button id="teach-start">开始教学模式</button>
+      </div>
+      <div class="actions actions-grid">
+        <button id="teach-next">下一步</button>
+        <button id="teach-reset">重置步骤</button>
+      </div>
+      <div class="actions actions-grid">
+        <button id="auto-play">自动播放</button>
+        <button id="auto-pause">暂停</button>
+      </div>
+      <div class="actions actions-grid">
+        <button id="auto-resume">继续</button>
+        <button id="auto-replay">重播</button>
+      </div>
+      <div class="actions">
+        <button id="auto-stop">停止自动播放</button>
+      </div>
+
+      <div class="metrics" id="metrics">
+        <div>截面顶点数：<strong id="m-verts">-</strong></div>
+        <div>截面周长：<strong id="m-perimeter">-</strong></div>
+        <div>截面面积：<strong id="m-area">-</strong></div>
+      </div>
+
+      <div id="teach-status" class="status">教学步骤：未开始</div>
+      <div id="status" class="status">准备就绪</div>
+    </aside>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

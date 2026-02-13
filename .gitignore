@@ -1,0 +1,16 @@
+# Node
+node_modules
+dist
+
+# Manim output
+media/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+
+# Environment
+.env
