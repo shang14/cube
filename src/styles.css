@@ -25,7 +25,7 @@ body {
   background: radial-gradient(circle at 18% 16%, #12345f 0%, transparent 35%),
     linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 62%);
   color: var(--text);
-  font-family: "Avenir Next", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "Avenir Next", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
 }
 
 body::before {
@@ -291,4 +291,52 @@ button:not(:disabled):active {
   .actions-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* 教学模式：底部字幕（当前作图步骤） */
+.caption {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-2);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 26px rgba(2, 8, 20, 0.35);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  --rule-color: #ffe066;
+}
+
+.caption[hidden] {
+  display: none;
+}
+
+.caption[data-rule="1"] {
+  --rule-color: #4fd1ff;
+}
+.caption[data-rule="2"] {
+  --rule-color: #7bde5f;
+}
+.caption[data-rule="3"] {
+  --rule-color: #c792ff;
+}
+
+.caption-badge {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #06121f;
+  background: var(--rule-color);
+}
+
+.caption-text {
+  font-size: clamp(15px, 1.6vw, 19px);
+  line-height: 1.5;
 }

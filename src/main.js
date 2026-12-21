@@ -10,10 +10,12 @@ import {
   polygonPerimeter,
   polygonArea,
 } from "./geometry.js";
+import { buildConstruction, faceDefs } from "./construction.js";
 
 const app = document.getElementById("app");
 const statusEl = document.getElementById("status");
 const teachStatusEl = document.getElementById("teach-status");
+const captionEl = document.getElementById("teach-caption");
 const teachButtons = {
   start: document.getElementById("teach-start"),
   next: document.getElementById("teach-next"),
@@ -94,7 +96,7 @@ function makeLabel(text, pos, color = "#f4f8ff", scale = 0.34) {
   ctx.lineWidth = 4;
   ctx.stroke();
   ctx.fillStyle = color;
-  ctx.font = "700 128px 'Avenir Next', 'PingFang SC', sans-serif";
+  ctx.font = "700 128px 'Avenir Next', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, 128, 136);
@@ -183,6 +185,89 @@ root.add(sectionEdge);
 const sectionVertexGroup = new THREE.Group();
 root.add(sectionVertexGroup);
 
+// 教学模式：三原则作图（线段、新点、延长线、当前面高亮）
+const constructionGroup = new THREE.Group();
+root.add(constructionGroup);
+const RULE_COLORS = { 1: 0x4fd1ff, 2: 0x7bde5f, 3: 0xc792ff };
+
+function disposeTree(obj) {
+  obj.traverse((o) => {
+    o.geometry?.dispose();
+    if (o.material) {
+      o.material.map?.dispose();
+      o.material.dispose();
+    }
+  });
+}
+
+function clearConstruction() {
+  for (const c of [...constructionGroup.children]) {
+    constructionGroup.remove(c);
+    disposeTree(c);
+  }
+}
+
+function makeSegment(a, b, color, opacity = 1, dashed = false) {
+  const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({ color, dashSize: 0.08, gapSize: 0.06, transparent: true, opacity })
+    : new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  const line = new THREE.Line(geo, mat);
+  if (dashed) line.computeLineDistances();
+  return line;
+}
+
+function makeFaceHighlight(fi, color, opacity) {
+  const f = faceDefs[fi];
+  const geo = new THREE.PlaneGeometry(2, 2);
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })
+  );
+  const normal = new THREE.Vector3().setComponent(f.axis, f.sign);
+  mesh.lookAt(normal);
+  mesh.position.copy(normal.multiplyScalar(1.002));
+  return mesh;
+}
+
+/** 画出作图的前 count 步（count = 0 只显示三个已知点） */
+function renderConstruction(c, count) {
+  clearConstruction();
+  if (!c) return;
+  const shown = new Set(c.points.filter((p) => p.kind === "given").map((p) => p.id));
+  c.steps.slice(0, count).forEach((step, i) => {
+    const current = i === count - 1;
+    const color = current ? 0xffe066 : 0xffa04d;
+    for (const [a, b] of step.segments) {
+      constructionGroup.add(makeSegment(c.points[a].pos, c.points[b].pos, color, current ? 1 : 0.85));
+    }
+    for (const [a, b] of step.aux) {
+      constructionGroup.add(makeSegment(a, b, current ? 0xd9b8ff : 0x9a7fc4, current ? 0.95 : 0.6, true));
+    }
+    for (const id of step.newPoints) shown.add(id);
+    if (current) {
+      constructionGroup.add(makeFaceHighlight(step.face, RULE_COLORS[step.rule], 0.2));
+      if (step.fromFace !== undefined) constructionGroup.add(makeFaceHighlight(step.fromFace, 0xffffff, 0.07));
+      if (step.parallelTo) {
+        const [a, b] = step.parallelTo.map((id) => c.points[id].pos);
+        constructionGroup.add(makeSegment(a, b, 0x7bde5f, 1));
+      }
+    }
+  });
+  for (const id of shown) {
+    const p = c.points[id];
+    if (p.kind === "given") continue; // 已知点用 P1–P3 自己的标记
+    const isExt = p.kind === "ext";
+    const dot = makePoint(isExt ? 0xc792ff : 0x66d8ff, isExt ? 0.045 : 0.04);
+    dot.position.copy(p.pos);
+    constructionGroup.add(dot);
+    if (p.kind !== "vertex") {
+      const off = p.pos.clone().normalize().multiplyScalar(0.24);
+      constructionGroup.add(makeLabel(p.label, p.pos.clone().add(off), isExt ? "#e2ccff" : "#bfeaff", 0.28));
+    }
+  }
+}
+
 const appState = {
   validSection: false,
   sectionPoly: [],
@@ -192,8 +277,9 @@ const appState = {
     step: -1,
     autoPlaying: false,
     autoPaused: false,
-    autoDelayMs: 2200,
+    autoDelayMs: 3200,
     autoTimer: null,
+    construction: null,
   },
   pointsLocked: false,
 };
@@ -210,7 +296,10 @@ function clearSectionVertexMarkers() {
 function refreshTeachingVisualState() {
   const { running, step } = appState.teaching;
 
+  if (!running) clearConstruction();
+
   if (!appState.validSection) {
+    clearConstruction();
     triangleLine.visible = false;
     sectionEdge.visible = false;
     sectionMesh.visible = false;
@@ -229,14 +318,14 @@ function refreshTeachingVisualState() {
     return;
   }
 
-  triangleLine.visible = step >= 1;
-  sectionVertexGroup.visible = step >= 2;
-  sectionEdge.visible = step >= 3;
-  sectionMesh.visible = step >= 3;
-
-  triangleLine.material.opacity = step >= 1 ? 0.82 : 0;
-  sectionEdge.material.opacity = step >= 3 ? 0.96 : 0;
-  sectionMesh.material.opacity = step >= 3 ? 0.8 : 0;
+  // 教学模式：step 0 = 三个已知点，1..n = 作图步骤，n+1 = 完成（显示截面）
+  const last = teachStepCount() - 1;
+  triangleLine.visible = false;
+  sectionVertexGroup.visible = false;
+  sectionEdge.visible = step >= last;
+  sectionMesh.visible = step >= last;
+  sectionEdge.material.opacity = 0.96;
+  sectionMesh.material.opacity = 0.8;
 }
 
 function updateMetrics(poly, normal) {
@@ -259,7 +348,7 @@ function updateSection(points) {
     metrics.verts.textContent = "-";
     metrics.perimeter.textContent = "-";
     metrics.area.textContent = "-";
-    statusEl.textContent = "三点无效：请确保三点不共线且能形成截面。";
+    statusEl.textContent = "3点が無効です：3点が一直線に並ばないように選んでください。";
     return;
   }
 
@@ -276,7 +365,7 @@ function updateSection(points) {
     metrics.verts.textContent = "-";
     metrics.perimeter.textContent = "-";
     metrics.area.textContent = "-";
-    statusEl.textContent = "交点不足，无法形成截面。";
+    statusEl.textContent = "交点が足りないため、切り口ができません。";
     return;
   }
 
@@ -308,7 +397,7 @@ function updateSection(points) {
   }
 
   updateMetrics(poly, section.plane.n);
-  statusEl.textContent = `切面已更新：截面顶点数 ${poly.length}。当前活动点 P${activePoint + 1}。`;
+  statusEl.textContent = `切り口を更新しました：頂点の数 ${poly.length}。選択中の点 P${activePoint + 1}。`;
   refreshTeachingVisualState();
 }
 
@@ -343,6 +432,24 @@ function updateSceneFromState() {
 
   updateSection(points);
   updateEdgeHighlight();
+  if (appState.teaching.running) {
+    // 教学中修改了点：重新生成作图步骤，停在同一步（不超过新的步数）
+    rebuildConstruction(points);
+    setTeachStep(Math.min(appState.teaching.step, teachStepCount() - 1), { moveCam: false });
+  }
+}
+
+function currentPoints() {
+  return pointState.map((p) => edgePoint(p.edge, p.t));
+}
+
+function rebuildConstruction(points = currentPoints()) {
+  appState.teaching.construction = appState.validSection ? buildConstruction(points) : null;
+}
+
+function teachStepCount() {
+  const c = appState.teaching.construction;
+  return c ? c.steps.length + 2 : 1;
 }
 
 const uiRows = [
@@ -375,7 +482,7 @@ function setPointEditingEnabled(enabled) {
 function updatePointEditingAvailability() {
   const enabled = !appState.pointsLocked && !appState.teaching.autoPlaying;
   setPointEditingEnabled(enabled);
-  lockPointsBtn.textContent = appState.pointsLocked ? "已锁定（点击解锁点位）" : "选好（锁定点位）";
+  lockPointsBtn.textContent = appState.pointsLocked ? "固定中（クリックで解除）" : "決定（点の位置を固定）";
 }
 
 function updateAutoButtons() {
@@ -432,7 +539,7 @@ activePointRadios.forEach((radio) => {
     if (!radio.checked) return;
     activePoint = Number(radio.value);
     updateEdgeHighlight();
-    statusEl.textContent = `已切换活动点到 P${activePoint + 1}。点击边即可修改该点所在边。`;
+    statusEl.textContent = `選択中の点を P${activePoint + 1} に切り替えました。辺をクリックすると、この点の辺を変えられます。`;
   });
 });
 
@@ -511,28 +618,87 @@ function pulsePoints() {
   );
 }
 
-function setTeachStep(step) {
+const RULE_NAMES = { 1: "ルール① 同じ面の2点を結ぶ", 2: "ルール② 平行な面の切り口は平行", 3: "ルール③ 延長して交点を作る" };
+const DEFAULT_CAM = new THREE.Vector3(5.4, 4.4, 6.4);
+
+function cameraForFace(fi) {
+  const f = faceDefs[fi];
+  const normal = new THREE.Vector3().setComponent(f.axis, f.sign);
+  root.localToWorld(normal).sub(root.getWorldPosition(new THREE.Vector3()));
+  const dir = DEFAULT_CAM.clone().normalize().add(normal.multiplyScalar(0.75)).normalize();
+  return dir.multiplyScalar(DEFAULT_CAM.length());
+}
+
+// 完成时：从截面法线方向（偏向默认视角一侧）看，避免截面“侧对”镜头
+function cameraFacingSection() {
+  const n = appState.sectionNormal;
+  if (!n) return DEFAULT_CAM.clone();
+  const def = DEFAULT_CAM.clone().normalize();
+  const nw = n.clone().transformDirection(root.matrixWorld);
+  if (nw.dot(def) < 0) nw.negate();
+  return def.multiplyScalar(0.35).add(nw).normalize().multiplyScalar(DEFAULT_CAM.length());
+}
+
+function showCaption(badge, text, rule) {
+  captionEl.hidden = false;
+  captionEl.dataset.rule = rule ?? "";
+  captionEl.innerHTML = "";
+  const b = document.createElement("span");
+  b.className = "caption-badge";
+  b.textContent = badge;
+  const t = document.createElement("span");
+  t.className = "caption-text";
+  t.textContent = text;
+  captionEl.append(b, t);
+  gsap.fromTo(captionEl, { y: 8, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" });
+}
+
+function setTeachStep(step, { moveCam = true } = {}) {
   appState.teaching.running = true;
   appState.teaching.step = step;
+  const c = appState.teaching.construction;
+  const total = teachStepCount();
+  const prefix = `作図ステップ ${step + 1}/${total}`;
+
+  if (!c) {
+    renderConstruction(null, 0);
+    teachStatusEl.textContent = `${prefix}：3点が無効なため、作図できません。`;
+    showCaption("無効", "この3点では切り口が決まりません。点の位置を変えてください。");
+    refreshTeachingVisualState();
+    return;
+  }
+
+  const label = (i) => c.points[i].label;
+  const n = c.steps.length;
+  let text;
+  let badge;
+  let rule;
 
   if (step === 0) {
-    teachStatusEl.textContent = "教学步骤 1/4：选择三点 P1、P2、P3。";
-    moveCamera(new THREE.Vector3(6.2, 5.2, 6.4), new THREE.Vector3(0, 0, 0), 1.2);
+    badge = "スタート";
+    const given = c.points.filter((p) => p.kind === "given").map((p) => p.label).join("、");
+    text = `切り口は ${given} の3点を通ります。「切断の3原則」を使って、切り口を順番にかいていきましょう。`;
+    if (moveCam) moveCamera(DEFAULT_CAM, new THREE.Vector3(0, 0, 0), 1.0);
     pulsePoints();
-  } else if (step === 1) {
-    teachStatusEl.textContent = "教学步骤 2/4：三点确定一个平面（先看三角形框架）。";
-    moveCamera(new THREE.Vector3(4.6, 3.8, 5.0), new THREE.Vector3(0.2, 0, 0.15), 1.0);
-    gsap.fromTo(triangleLine.material, { opacity: 0.05 }, { opacity: 0.82, duration: 0.7 });
-  } else if (step === 2) {
-    teachStatusEl.textContent = "教学步骤 3/4：观察平面与立方体各边的交点。";
-    moveCamera(new THREE.Vector3(3.7, 3.1, 4.2), new THREE.Vector3(0.18, 0.12, 0.15), 1.0);
-    gsap.fromTo(sectionVertexGroup.scale, { x: 0.7, y: 0.7, z: 0.7 }, { x: 1, y: 1, z: 1, duration: 0.5 });
-  } else if (step === 3) {
-    teachStatusEl.textContent = "教学步骤 4/4：得到并高亮完整截面。";
-    moveCamera(new THREE.Vector3(5.4, 4.4, 6.4), new THREE.Vector3(0, 0, 0), 1.0);
+  } else if (step <= n) {
+    const s = c.steps[step - 1];
+    rule = s.rule;
+    badge = RULE_NAMES[s.rule];
+    text = s.text.replace(/^[①②③]\s*/, "");
+    if (moveCam) moveCamera(cameraForFace(s.face), new THREE.Vector3(0, 0, 0), 1.0);
+  } else {
+    badge = "完成";
+    const poly = c.polygon.map(label).join("");
+    text = c.complete
+      ? `切り口は${c.shapeName}${poly}です。`
+      : `${c.reason}切り口は${c.shapeName}${poly}です。`;
+    if (moveCam) moveCamera(cameraFacingSection(), new THREE.Vector3(0, 0, 0), 1.0);
     gsap.fromTo(sectionMesh.material, { opacity: 0.1 }, { opacity: 0.8, duration: 0.75 });
   }
 
+  renderConstruction(c, Math.min(step, n));
+  teachStatusEl.textContent = `${prefix}：${text}`;
+  showCaption(badge, text, rule);
   refreshTeachingVisualState();
 }
 
@@ -542,12 +708,12 @@ function scheduleAutoAdvance() {
 
   appState.teaching.autoTimer = window.setTimeout(() => {
     const next = appState.teaching.step + 1;
-    if (next > 3) {
+    if (next > teachStepCount() - 1) {
       appState.teaching.autoPlaying = false;
       appState.teaching.autoPaused = false;
       updatePointEditingAvailability();
       updateAutoButtons();
-      teachStatusEl.textContent = "教学步骤：自动播放完成。";
+      teachStatusEl.textContent = "作図ステップ：自動再生が終わりました。";
       return;
     }
     setTeachStep(next);
@@ -555,14 +721,14 @@ function scheduleAutoAdvance() {
   }, appState.teaching.autoDelayMs);
 }
 
-function pauseAutoPlay(reason = "已暂停自动播放。") {
+function pauseAutoPlay(reason = "自動再生を一時停止しました。") {
   if (!appState.teaching.autoPlaying) return;
   appState.teaching.autoPlaying = false;
   appState.teaching.autoPaused = true;
   clearAutoTimer();
   updatePointEditingAvailability();
   updateAutoButtons();
-  teachStatusEl.textContent = `教学步骤：${reason}`;
+  teachStatusEl.textContent = `作図ステップ：${reason}`;
 }
 
 function startAutoPlay(fromStep = 0) {
@@ -571,6 +737,7 @@ function startAutoPlay(fromStep = 0) {
   appState.teaching.autoPaused = false;
   updatePointEditingAvailability();
   updateAutoButtons();
+  rebuildConstruction();
   setTeachStep(fromStep);
   scheduleAutoAdvance();
 }
@@ -583,6 +750,7 @@ function stopAutoPlay(keepStep = true) {
   if (!keepStep) {
     appState.teaching.running = false;
     appState.teaching.step = -1;
+    captionEl.hidden = true;
     refreshTeachingVisualState();
   }
   updateAutoButtons();
@@ -590,16 +758,17 @@ function stopAutoPlay(keepStep = true) {
 
 function startTeaching() {
   stopAutoPlay(true);
+  rebuildConstruction();
   setTeachStep(0);
 }
 
 function nextTeachStep() {
   stopAutoPlay(true);
   if (!appState.teaching.running) {
-    setTeachStep(0);
+    startTeaching();
     return;
   }
-  const next = Math.min(3, appState.teaching.step + 1);
+  const next = Math.min(teachStepCount() - 1, appState.teaching.step + 1);
   setTeachStep(next);
 }
 
@@ -607,14 +776,15 @@ function resetTeaching() {
   stopAutoPlay(false);
   appState.teaching.running = false;
   appState.teaching.step = -1;
-  teachStatusEl.textContent = "教学步骤：未开始";
-  moveCamera(new THREE.Vector3(5.4, 4.4, 6.4), new THREE.Vector3(0, 0, 0), 0.8);
+  teachStatusEl.textContent = "作図ステップ：未開始";
+  captionEl.hidden = true;
+  moveCamera(DEFAULT_CAM, new THREE.Vector3(0, 0, 0), 0.8);
   refreshTeachingVisualState();
 }
 
 function onManualEdit() {
   if (appState.teaching.autoPlaying) {
-    pauseAutoPlay("你已手动修改点位，自动播放已暂停。");
+    pauseAutoPlay("点を動かしたので、自動再生を一時停止しました。");
   }
 }
 
@@ -622,27 +792,27 @@ teachButtons.start.addEventListener("click", startTeaching);
 teachButtons.next.addEventListener("click", nextTeachStep);
 teachButtons.reset.addEventListener("click", resetTeaching);
 teachButtons.autoPlay.addEventListener("click", () => startAutoPlay(0));
-teachButtons.autoPause.addEventListener("click", () => pauseAutoPlay("手动暂停自动播放。"));
+teachButtons.autoPause.addEventListener("click", () => pauseAutoPlay("自動再生を一時停止しました。"));
 teachButtons.autoResume.addEventListener("click", () => {
   if (!appState.teaching.autoPaused) return;
   appState.teaching.autoPlaying = true;
   appState.teaching.autoPaused = false;
   updatePointEditingAvailability();
   updateAutoButtons();
-  teachStatusEl.textContent = `教学步骤 ${appState.teaching.step + 1}/4：自动播放继续。`;
+  teachStatusEl.textContent = `作図ステップ ${appState.teaching.step + 1}/${teachStepCount()}：自動再生を再開します。`;
   scheduleAutoAdvance();
 });
 teachButtons.autoReplay.addEventListener("click", () => startAutoPlay(0));
 teachButtons.autoStop.addEventListener("click", () => {
   stopAutoPlay(true);
-  teachStatusEl.textContent = "教学步骤：已停止自动播放。";
+  teachStatusEl.textContent = "作図ステップ：自動再生を止めました。";
 });
 lockPointsBtn.addEventListener("click", () => {
   appState.pointsLocked = !appState.pointsLocked;
   updatePointEditingAvailability();
   statusEl.textContent = appState.pointsLocked
-    ? "点位已锁定：左键点击边不会再修改点。"
-    : "点位已解锁：可以继续编辑点位。";
+    ? "点の位置を固定しました：辺をクリックしても点は動きません。"
+    : "固定を解除しました：点を動かせます。";
 });
 
 function resize() {

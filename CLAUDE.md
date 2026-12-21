@@ -16,7 +16,7 @@
 
 - Vite 7 + three 0.182 + gsap 3.13，纯 JS，无框架
 - `npm install` / `npm run dev`（5173，host 开放）/ `npm run build` / `npm run preview`
-- `npm test`：vitest，跑 `test/geometry.test.js`（截面计算的回归测试）。**改几何代码后必须跑。**
+- `npm test`：vitest，跑 `test/*.test.js`（截面计算 + 三原则作图的回归测试）。**改几何 / 作图代码后必须跑。**
 - `dist/` 和 `media/` 在 .gitignore 里
 
 ## 文件结构
@@ -26,7 +26,9 @@
 | `index.html` | 全部 UI 标记：左上 HUD、右侧面板（P1–P3 的边选择 + t 滑块/数字框、快速吸附、示例、锁定、教学模式按钮、指标、状态） |
 | `src/main.js` | 场景、UI、教学模式（约 710 行） |
 | `src/geometry.js` | 纯几何计算：`verts` / `edgeDefs` / `edgeMap`、`edgePoint`、`buildPlane`、`planeCubeSection`、`polygonPerimeter`、`polygonArea`。不碰 DOM 和场景，可在 Node 里测试 |
+| `src/construction.js` | “切割三原则”作图步骤生成 `buildConstruction(given)`：按面传播，优先级 ①同面两点相连 → ②平行面切线平行 → ③切线与棱的延长线交点。返回 points（given/vertex/section/ext）、steps（rule, face, text, segments, newPoints, aux 虚线）、polygon、complete/reason。纯几何，可在 Node 测试 |
 | `test/geometry.test.js` | 12 个测试：菱形、正六边形、正三角形、梯形、对角矩形、含棱矩形、同面、任意点、共线/重合、凸性检查 |
+| `test/construction.test.js` | 9 个测试：典型题的规则顺序和截面顶点名、③ 的延长线交点、同面、无法开始、全部棱组合 × t∈{0,1/3,1/2,1} 扫描（作出的线段必须覆盖整个截面） |
 | `src/styles.css` | 样式 |
 | `cube_cut.py` | Manim 场景 `CubeSliceByAIJ`：A + BF中点(I) + DH中点(J) 的切割动画，输出在 `media/`（不进 git）。`manim -pqh cube_cut.py CubeSliceByAIJ` |
 
@@ -42,8 +44,10 @@
    `orderedPolygon` 按角度排序）→ `polygonPerimeter` / `polygonArea`
 6. 更新流程：UI 事件 → `pointState` → `updateSceneFromState()` → `updateSection()` → `updateMetrics()` + `refreshTeachingVisualState()`
 7. 交互：下拉框、滑块、数字框、吸附按钮、示例按钮、Raycaster 点击边（设置活动点所在的边）
-8. 教学模式：`setTeachStep(0..3)`，每步移动相机（gsap）并按 step 控制可见性：
-   step≥1 三角形框，≥2 截面顶点，≥3 截面。自动播放用 setTimeout（autoDelayMs 2200）
+8. 教学模式（三原则作图）：开始时 `rebuildConstruction()` 调 `buildConstruction`；`setTeachStep(0..n+1)`：
+   0 = 三个已知点，1..n = 作图步骤（`renderConstruction` 在 `constructionGroup` 里画线段、新点、虚线延长线、当前面高亮），
+   n+1 = 完成（显示截面，相机转向截面法线）。底部字幕 `#teach-caption` 显示规则名 + 说明。
+   教学中改点会重新生成步骤。自动播放用 setTimeout（autoDelayMs 3200）
 9. 渲染循环 `tick`：截面发光呼吸效果
 
 ### 坐标约定（重要）
@@ -61,14 +65,15 @@
 
 ## 产品方向
 
-- 对象：日本中学受験（小学生 + 家长）。UI 现在是中文，正式版需日语。
+- 对象：日本中学受験（小学生 + 家长）。UI 已全部改为日语（2026-12-21；字体优先 Hiragino / Noto Sans JP，不要把 PingFang SC 放在前面，否则汉字会显示成中文字形）。代码注释仍是中文。
 - 收费构想：免费版（正方体、三点、切面形状）+ 一次性“通行证”（1 年 / 到考试为止，Stripe Checkout，写 `pro_until`）。
   付费功能候选：三原则作图教学、交点位置与体积、长方体、二次切割、保存。
 
 ## 待办（按优先级）
 
-1. **教学模式改成“切割三原则”作图步骤**：同一面上两点相连 → 平行面上切线平行 → 延长线与棱的延长线相交。
-   需要一个按面传播的“作图步骤生成”算法（核心卖点）。
+1. ~~教学模式改成“切割三原则”作图步骤~~（2026-12-08 完成，ui-test 分支）。
+   全组合扫描（12³ 棱 × 6 个 t 值，34 万例）：99.1% 能作完且正确；0.9% 是“三点两两不同面”，无法用三原则开始，
+   目前只给说明并直接显示截面。后续：这类题的辅助作图（投影法等）。
 2. **输出改成中学受験会问的东西**：切口形状名称、交点在棱上的位置（比 / 长度）、切开后两部分体积（比）。
    小学不学根号，周长/面积的小数意义不大。可输入边长（如 6cm），结果用分数。
 3. 坐标朝向修正（见上）。
