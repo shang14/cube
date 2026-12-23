@@ -33,8 +33,8 @@ const edgeFaces = Object.fromEntries(
 );
 const faceEdges = faceDefs.map((_, fi) => edgeDefs.filter(([name]) => edgeFaces[name].includes(fi)));
 
-const SECTION_LABELS = ["I", "J", "K", "L", "M", "N", "S", "T", "U", "V"];
-const EXT_LABELS = ["X", "Y", "Z", "W", "Q", "R"];
+const SECTION_LABELS = ["I", "J", "K", "L", "M", "N", "S", "T"];
+const EXT_LABELS = ["X", "Y", "Z", "W", "U", "V"];
 
 const SHAPE_NAMES = { 3: "三角形", 4: "四角形", 5: "五角形", 6: "六角形" };
 
@@ -86,7 +86,7 @@ function intersectLines(P, d, Q, e) {
 /**
  * 生成作图步骤。
  * @param {THREE.Vector3[]} given 三个已知点（在棱上）
- * @param {string[]} [givenLabels] 显示用名字，默认 P1/P2/P3；与顶点重合时改用顶点名
+ * @param {string[]} [givenLabels] 显示用名字，默认 P/Q/R；与顶点重合时改用顶点名
  * @returns {null | {
  *   complete: boolean,           // 是否只靠三原则作完
  *   reason?: string,             // complete=false 时的说明
@@ -96,7 +96,7 @@ function intersectLines(P, d, Q, e) {
  *   shapeName: string,
  * }}
  */
-export function buildConstruction(given, givenLabels = ["P1", "P2", "P3"]) {
+export function buildConstruction(given, givenLabels = ["P", "Q", "R"]) {
   const section = planeCubeSection(given[0], given[1], given[2]);
   if (!section) return null;
   const { n, d } = section.plane;

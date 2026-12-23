@@ -25,10 +25,10 @@ function coversPolygon(c) {
 
 describe("buildConstruction：典型题", () => {
   it.each([
-    ["A + BF中点 + DH中点 → 菱形", [["AB", 0], ["BF", 0.5], ["DH", 0.5]], [1, 1, 2, 1], "AP2GP3"],
-    ["AB/BC/CG 中点 → 正六边形（需要 ③）", [["AB", 0.5], ["BC", 0.5], ["CG", 0.5]], [1, 1, 3, 2, 2, 1], "P1P2P3IJK"],
-    ["AB中点, BC中点, G → 梯形", [["AB", 0.5], ["BC", 0.5], ["CG", 1]], [1, 1, 2, 1], "P1P2GE"],
-    ["AB中点, BC中点, DH 3/4 → 五边形", [["AB", 0.5], ["BC", 0.5], ["DH", 0.75]], [1, 3, 1, 2, 1], "P1P2IP3J"],
+    ["A + BF中点 + DH中点 → 菱形", [["AB", 0], ["BF", 0.5], ["DH", 0.5]], [1, 1, 2, 1], "AQGR"],
+    ["AB/BC/CG 中点 → 正六边形（需要 ③）", [["AB", 0.5], ["BC", 0.5], ["CG", 0.5]], [1, 1, 3, 2, 2, 1], "PQRIJK"],
+    ["AB中点, BC中点, G → 梯形", [["AB", 0.5], ["BC", 0.5], ["CG", 1]], [1, 1, 2, 1], "PQGE"],
+    ["AB中点, BC中点, DH 3/4 → 五边形", [["AB", 0.5], ["BC", 0.5], ["DH", 0.75]], [1, 3, 1, 2, 1], "PQIRJ"],
   ])("%s", (_name, pts, rules, polygon) => {
     const c = build(pts);
     expect(c.complete).toBe(true);

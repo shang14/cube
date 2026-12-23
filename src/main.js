@@ -7,10 +7,13 @@ import {
   clamp01,
   edgePoint,
   planeCubeSection,
-  polygonPerimeter,
-  polygonArea,
 } from "./geometry.js";
 import { buildConstruction, faceDefs } from "./construction.js";
+import { analyzeSection, fracFromT, intRatio, mixed, toModelCoords, Frac } from "./analysis.js";
+
+const POINT_NAMES = ["P", "Q", "R"];
+// スライダーの t は分数（1/3 など）にそろえてから使う：表示・作図・受験向けの答えが同じ点を指すように
+const snapT = (t) => fracFromT(t).toNumber();
 
 const app = document.getElementById("app");
 const statusEl = document.getElementById("status");
@@ -27,10 +30,11 @@ const teachButtons = {
   autoStop: document.getElementById("auto-stop"),
 };
 const lockPointsBtn = document.getElementById("lock-points");
-const metrics = {
-  verts: document.getElementById("m-verts"),
-  perimeter: document.getElementById("m-perimeter"),
-  area: document.getElementById("m-area"),
+const results = {
+  edgeLen: document.getElementById("edge-len"),
+  shape: document.getElementById("r-shape"),
+  points: document.getElementById("r-points"),
+  volume: document.getElementById("r-volume"),
 };
 
 const scene = new THREE.Scene();
@@ -150,7 +154,7 @@ let activePoint = 0;
 const userPoints = pointState.map((_, i) => {
   const m = makePoint(pointColors[i], 0.055);
   root.add(m);
-  const lbl = makeLabel(`P${i + 1}`, new THREE.Vector3(), i === 0 ? "#ff9fb0" : i === 1 ? "#aef59d" : "#ffe48a", 0.3);
+  const lbl = makeLabel(POINT_NAMES[i], new THREE.Vector3(), i === 0 ? "#ff9fb0" : i === 1 ? "#aef59d" : "#ffe48a", 0.3);
   root.add(lbl);
   return { mesh: m, label: lbl };
 });
@@ -184,6 +188,10 @@ root.add(sectionEdge);
 
 const sectionVertexGroup = new THREE.Group();
 root.add(sectionVertexGroup);
+
+// 切り口の頂点名（I, J, K…）：レッスン以外でも表示して、結果パネルの説明と対応させる
+const sectionLabelGroup = new THREE.Group();
+root.add(sectionLabelGroup);
 
 // 教学模式：三原则作图（线段、新点、延长线、当前面高亮）
 const constructionGroup = new THREE.Group();
@@ -256,7 +264,7 @@ function renderConstruction(c, count) {
   });
   for (const id of shown) {
     const p = c.points[id];
-    if (p.kind === "given") continue; // 已知点用 P1–P3 自己的标记
+    if (p.kind === "given") continue; // 已知点用 P/Q/R 自己的标记
     const isExt = p.kind === "ext";
     const dot = makePoint(isExt ? 0xc792ff : 0x66d8ff, isExt ? 0.045 : 0.04);
     dot.position.copy(p.pos);
@@ -281,6 +289,7 @@ const appState = {
     autoTimer: null,
     construction: null,
   },
+  analysis: null,
   pointsLocked: false,
 };
 
@@ -297,6 +306,7 @@ function refreshTeachingVisualState() {
   const { running, step } = appState.teaching;
 
   if (!running) clearConstruction();
+  sectionLabelGroup.visible = appState.validSection && !running; // レッスン中は作図側が点を描く
 
   if (!appState.validSection) {
     clearConstruction();
@@ -328,10 +338,96 @@ function refreshTeachingVisualState() {
   sectionMesh.material.opacity = 0.8;
 }
 
-function updateMetrics(poly, normal) {
-  metrics.verts.textContent = String(poly.length);
-  metrics.perimeter.textContent = polygonPerimeter(poly).toFixed(4);
-  metrics.area.textContent = polygonArea(poly, normal).toFixed(4);
+function clearResults() {
+  appState.analysis = null;
+  results.shape.textContent = "-";
+  results.points.replaceChildren();
+  results.volume.replaceChildren();
+}
+
+/** 立方体の1辺の長さ（cm、正の数）。入力が変なら 6 */
+function edgeLength() {
+  const v = Number(results.edgeLen.value);
+  return Number.isFinite(v) && v > 0 ? fracFromT(v) : new Frac(6);
+}
+
+/** 3D 上の名前（作図と同じ I, J, K…）を、分数の点に対応させる */
+function labelAt(pos, c) {
+  const m = toModelCoords(pos);
+  const hit = c?.points.find((p) => Math.hypot(p.pos.x - m[0], p.pos.y - m[1], p.pos.z - m[2]) < 1e-4);
+  return hit?.label ?? "?";
+}
+
+const li = (text) => {
+  const el = document.createElement("li");
+  el.textContent = text;
+  return el;
+};
+
+function updateResults() {
+  const a = analyzeSection(pointState.map((p) => ({ edge: p.edge, t: fracFromT(p.t) })));
+  appState.analysis = a;
+  if (!a) {
+    clearResults();
+    return;
+  }
+  const c = appState.teaching.construction;
+  const L = edgeLength();
+  const cm = (f) => `${mixed(f.mul(L))}cm`;
+
+  results.shape.textContent = a.shape;
+
+  // 辺の上の点：AP:PB = 1:2（AP = 2cm、PB = 4cm）
+  const items = [];
+  for (const p of a.polygon) {
+    const name = labelAt(p.pos, c);
+    if (p.vertex) {
+      items.push(li(`頂点${p.vertex}を通ります`));
+      continue;
+    }
+    const [s, e] = [p.edge[0], p.edge[1]];
+    const rest = new Frac(1).sub(p.u);
+    const [x, y] = intRatio(p.u, rest);
+    items.push(li(`辺${p.edge}上の点${name}：${s}${name}:${name}${e} = ${x}:${y}（${s}${name} = ${cm(p.u)}、${name}${e} = ${cm(rest)}）`));
+  }
+  results.points.replaceChildren(...items);
+
+  // 体積の比
+  if (a.isFace) {
+    results.volume.replaceChildren(li("切り口が立方体の面そのものなので、立体は2つに分かれません。"));
+    return;
+  }
+  const [small, large] = [...a.volumes].sort((p, q) => p.vol.cmp(q.vol));
+  const [x, y] = intRatio(small.vol, large.vol);
+  const L3 = L.mul(L).mul(L);
+  const vol = (v) => `${mixed(v.vol.mul(L3))}cm³`;
+  const lines = [li(`小さい方 : 大きい方 = ${x} : ${y}`)];
+  if (x === y) {
+    lines.push(li(`ちょうど半分ずつで、どちらも ${vol(small)} です。`));
+  } else {
+    lines.push(li(`小さい方（頂点${small.vertices.join("・")}をふくむ）：${vol(small)}`));
+    lines.push(li(`大きい方：${vol(large)}`));
+  }
+  lines.push(li(`立方体全体：${mixed(L3)}cm³`));
+  results.volume.replaceChildren(...lines);
+}
+
+function renderSectionLabels() {
+  for (const ch of [...sectionLabelGroup.children]) {
+    sectionLabelGroup.remove(ch);
+    disposeTree(ch);
+  }
+  const c = appState.teaching.construction;
+  if (!c) return;
+  for (const id of c.polygon) {
+    const p = c.points[id];
+    if (p.kind === "given" || p.kind === "vertex") continue;
+    const dot = makePoint(0x66d8ff, 0.04);
+    dot.position.copy(p.pos);
+    sectionLabelGroup.add(dot);
+    const off = p.pos.clone().normalize().multiplyScalar(0.24);
+    sectionLabelGroup.add(makeLabel(p.label, p.pos.clone().add(off), "#bfeaff", 0.28));
+  }
 }
 
 function updateSection(points) {
@@ -345,9 +441,7 @@ function updateSection(points) {
     sectionMesh.visible = false;
     sectionEdge.visible = false;
     sectionVertexGroup.visible = false;
-    metrics.verts.textContent = "-";
-    metrics.perimeter.textContent = "-";
-    metrics.area.textContent = "-";
+    clearResults();
     statusEl.textContent = "3点が無効です：3点が一直線に並ばないように選んでください。";
     return;
   }
@@ -362,9 +456,7 @@ function updateSection(points) {
     sectionMesh.visible = false;
     sectionEdge.visible = false;
     sectionVertexGroup.visible = false;
-    metrics.verts.textContent = "-";
-    metrics.perimeter.textContent = "-";
-    metrics.area.textContent = "-";
+    clearResults();
     statusEl.textContent = "交点が足りないため、切り口ができません。";
     return;
   }
@@ -396,8 +488,7 @@ function updateSection(points) {
     sectionVertexGroup.add(marker);
   }
 
-  updateMetrics(poly, section.plane.n);
-  statusEl.textContent = `切り口を更新しました：頂点の数 ${poly.length}。選択中の点 P${activePoint + 1}。`;
+  statusEl.textContent = `切り口を更新しました：頂点の数 ${poly.length}。選択中の点 ${POINT_NAMES[activePoint]}。`;
   refreshTeachingVisualState();
 }
 
@@ -421,7 +512,7 @@ function updateEdgeHighlight() {
 
 function updateSceneFromState() {
   const points = pointState.map((p, i) => {
-    const pos = edgePoint(p.edge, p.t);
+    const pos = edgePoint(p.edge, snapT(p.t));
     userPoints[i].mesh.position.copy(pos);
     userPoints[i].label.position.copy(pos.clone().add(new THREE.Vector3(0.12, 0.12, 0.12)));
     return pos;
@@ -432,15 +523,18 @@ function updateSceneFromState() {
 
   updateSection(points);
   updateEdgeHighlight();
+  rebuildConstruction(points);
+  renderSectionLabels();
+  updateResults();
+  refreshTeachingVisualState();
   if (appState.teaching.running) {
-    // 教学中修改了点：重新生成作图步骤，停在同一步（不超过新的步数）
-    rebuildConstruction(points);
+    // 教学中修改了点：停在同一步（不超过新的步数）
     setTeachStep(Math.min(appState.teaching.step, teachStepCount() - 1), { moveCam: false });
   }
 }
 
 function currentPoints() {
-  return pointState.map((p) => edgePoint(p.edge, p.t));
+  return pointState.map((p) => edgePoint(p.edge, snapT(p.t)));
 }
 
 function rebuildConstruction(points = currentPoints()) {
@@ -539,7 +633,7 @@ activePointRadios.forEach((radio) => {
     if (!radio.checked) return;
     activePoint = Number(radio.value);
     updateEdgeHighlight();
-    statusEl.textContent = `選択中の点を P${activePoint + 1} に切り替えました。辺をクリックすると、この点の辺を変えられます。`;
+    statusEl.textContent = `選択中の点を ${POINT_NAMES[activePoint]} に切り替えました。辺をクリックすると、この点の辺を変えられます。`;
   });
 });
 
@@ -689,9 +783,10 @@ function setTeachStep(step, { moveCam = true } = {}) {
   } else {
     badge = "完成";
     const poly = c.polygon.map(label).join("");
+    const shapeName = appState.analysis?.shape ?? c.shapeName;
     text = c.complete
-      ? `切り口は${c.shapeName}${poly}です。`
-      : `${c.reason}切り口は${c.shapeName}${poly}です。`;
+      ? `切り口は${shapeName}${poly}です。`
+      : `${c.reason}切り口は${shapeName}${poly}です。`;
     if (moveCam) moveCamera(cameraFacingSection(), new THREE.Vector3(0, 0, 0), 1.0);
     gsap.fromTo(sectionMesh.material, { opacity: 0.1 }, { opacity: 0.8, duration: 0.75 });
   }
@@ -807,6 +902,8 @@ teachButtons.autoStop.addEventListener("click", () => {
   stopAutoPlay(true);
   teachStatusEl.textContent = "作図ステップ：自動再生を止めました。";
 });
+results.edgeLen.addEventListener("input", updateResults);
+
 lockPointsBtn.addEventListener("click", () => {
   appState.pointsLocked = !appState.pointsLocked;
   updatePointEditingAvailability();

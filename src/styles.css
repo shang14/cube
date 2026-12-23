@@ -340,3 +340,43 @@ button:not(:disabled):active {
   font-size: clamp(15px, 1.6vw, 19px);
   line-height: 1.5;
 }
+
+/* 受験向けの答え */
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.results .edge-len {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.results .edge-len input {
+  width: 72px;
+}
+
+.r-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.r-title {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+#r-shape {
+  font-size: 20px;
+  color: #ffd08a;
+}
+
+.results ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
